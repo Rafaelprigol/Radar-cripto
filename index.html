@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Radar Cripto</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Radar Cripto">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b1020">
+<style>
+:root{--bg:#0b1020;--card:#151b30;--tx:#e8ecf8;--mu:#8e98b8;--g:#2ecc8f;--y:#f5b942;--r:#ff5d6c;--b:#5b8cff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
+body{padding:calc(env(safe-area-inset-top,0px) + 12px) 14px calc(env(safe-area-inset-bottom,0px) + 24px)}
+h1{font-size:20px;margin:0}.sub{color:var(--mu);font-size:12px;margin:2px 0 12px}
+.top{display:flex;justify-content:space-between;align-items:center}
+button{background:var(--card);color:var(--tx);border:1px solid #26304f;border-radius:10px;padding:8px 12px;font-size:14px}
+.tbl{width:100%;border-collapse:collapse;background:var(--card);border-radius:12px;overflow:hidden;font-size:13px}
+.tbl th{color:var(--mu);font-weight:500;text-align:right;padding:8px 6px}.tbl td{padding:9px 6px;text-align:right;border-top:1px solid #1f2745}
+.tbl th:first-child,.tbl td:first-child{text-align:left;padding-left:10px}.tbl tr.sel td{background:#1c2547}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:14px 0 10px}.chip{flex:0 0 auto}.chip.on{background:var(--b);border-color:var(--b)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.card{background:var(--card);border-radius:12px;padding:10px 12px}.card b{display:block;font-size:22px}.card span{color:var(--mu);font-size:12px}
+.sig{border-radius:12px;padding:12px;text-align:center;font-weight:700;margin-bottom:10px}
+.box{background:var(--card);border-radius:12px;padding:10px;margin-bottom:10px}.box h3{margin:0 0 6px;font-size:13px;color:var(--mu);font-weight:500}
+canvas{width:100%;height:150px;display:block}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.note{color:var(--mu);font-size:11px;margin-top:12px}
+.g{color:var(--g)}.y{color:var(--y)}.r{color:var(--r)}
+</style>
+</head>
+<body>
+<div class="top"><div><h1>Radar Cripto</h1><div class="sub" id="upd">carregando…</div></div><button id="rf">Atualizar</button></div>
+<table class="tbl" id="tbl"><thead><tr><th>Moeda</th><th>Preço</th><th>Risco</th><th>Oport.</th><th>Sinal</th></tr></thead><tbody></tbody></table>
+<div class="chips" id="chips"></div>
+<div class="grid" id="cards"></div>
+<div class="sig" id="sig"></div>
+<div class="box"><h3>Preço · EMA 20 / 50 / 200 (últimos 120 dias)</h3><canvas id="c1"></canvas></div>
+<div class="box"><h3>RSI (14) · linhas em 30 e 70</h3><canvas id="c2"></canvas></div>
+<div class="box"><h3>Volume (colunas) · média de 20 dias (linha)</h3><canvas id="c3"></canvas></div>
+<div class="note">Dados públicos (Binance/OKX/Bybit), candles diários fechados. Heurística de apoio, não é recomendação de compra ou venda. On-chain (baleias) ainda não incluído.</div>
+<script>
+const COINS={BTC:'BTCUSDT',ETH:'ETHUSDT',SOL:'SOLUSDT',AAVE:'AAVEUSDT',NEAR:'NEARUSDT'};
+const R={};let cur='BTC';
+const $=id=>document.getElementById(id);
+const j=async u=>{const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()};
+function ewm(a,al){const o=[];let p=null;for(const x of a){if(x==null||isNaN(x)){o.push(null);continue}p=p==null?x:al*x+(1-al)*p;o.push(p)}return o}
+const ema=(a,n)=>ewm(a,2/(n+1));
+function roll(a,n,f){return a.map((_,i)=>i<n-1?null:f(a.slice(i-n+1,i+1)))}
+const mean=x=>x.reduce((s,v)=>s+v,0)/x.length;
+const sd=x=>{const m=mean(x);return Math.sqrt(x.reduce((s,v)=>s+(v-m)**2,0)/(x.length-1))};
+function ind(k){
+  const c=k.map(x=>+x[4]),h=k.map(x=>+x[2]),l=k.map(x=>+x[3]),v=k.map(x=>+x[5]),tb=k.map(x=>+x[9]);
+  const d=c.map((x,i)=>i?x-c[i-1]:null);
+  const gain=ewm(d.map(x=>x==null?null:Math.max(x,0)),1/14),loss=ewm(d.map(x=>x==null?null:Math.max(-x,0)),1/14);
+  const rsi=gain.map((g,i)=>g==null?null:loss[i]===0?100:100-100/(1+g/loss[i]));
+  const e12=ema(c,12),e26=ema(c,26),macd=e12.map((x,i)=>x-e26[i]),sig=ema(macd,9);
+  const tr=c.map((x,i)=>i?Math.max(h[i]-l[i],Math.abs(h[i]-c[i-1]),Math.abs(l[i]-c[i-1])):h[i]-l[i]);
+  const atr=ewm(tr,1/14);
+  const up=h.map((x,i)=>i?x-h[i-1]:0),dn=l.map((x,i)=>i?l[i-1]-x:0);
+  const pdm=up.map((u,i)=>u>dn[i]&&u>0?u:0),mdm=dn.map((u,i)=>u>up[i]&&u>0?u:0);
+  const pa=ewm(pdm,1/14),ma=ewm(mdm,1/14);
+  const dx=pa.map((p,i)=>{const pi=100*p/atr[i],mi=100*ma[i]/atr[i];return pi+mi===0?0:100*Math.abs(pi-mi)/(pi+mi)});
+  const adx=ewm(dx,1/14);
+  const vm=roll(v,20,mean),vs=roll(v,20,sd);
+  return{c,v,rsi,macd,sig,atr,adx,e20:ema(c,20),e50:ema(c,50),e200:ema(c,200),vm,
+    vz:v.map((x,i)=>vm[i]==null||!vs[i]?null:(x-vm[i])/vs[i]),tk:v.map((x,i)=>x?tb[i]/x:null),
+    t:k.map(x=>x[0])}
+}
+function score(I,dv){
+  const n=I.c.length-1,c=I.c[n],e50=I.e50[n],e200=I.e200[n],r=I.rsi[n],a=I.adx[n],ap=100*I.atr[n]/c;
+  let tr=c<e200?70:25;if(c<e50&&e50<e200)tr=90;if(a>=25&&c<e50)tr=Math.min(100,tr+10);
+  const mo=r>=75?75:r<=30?60:35,vo=Math.min(100,Math.max(0,(ap-2)*12)),fl=I.tk[n]<0.45?65:30;
+  const p=[[.30,tr],[.20,mo],[.20,vo],[.15,fl]];
+  if(dv&&dv.f!=null)p.push([.15,dv.f>0.0003?85:dv.f<-0.0003?20:45]);
+  const risk=Math.round(p.reduce((s,x)=>s+x[0]*x[1],0)/p.reduce((s,x)=>s+x[0],0));
+  const op=Math.round((c>e50&&e50>e200?20:5)+(r>=40&&r<=65?20:r>30&&r<75?8:0)+(I.macd[n]>I.sig[n]?15:5)
+    +(I.vz[n]>0.5&&I.tk[n]>0.5?15:5)+(c>=I.e20[n]*.97&&c<=I.e20[n]*1.04?15:5)+(a>=20&&c>e50?15:5));
+  const s=risk>=70?'REDUZIR / PROTEGER':op>=70&&risk<=45?'COMPRA EM AVALIAÇÃO':'AGUARDAR';
+  return{risk,op,s,r,a,ap,c}
+}
+async function deriv(a,sym){
+  const T=[async()=>{const f=await j(`https://www.okx.com/api/v5/public/funding-rate?instId=${a}-USDT-SWAP`);
+      const o=await j(`https://www.okx.com/api/v5/public/open-interest?instType=SWAP&instId=${a}-USDT-SWAP`);
+      return{f:+f.data[0].fundingRate,oi:+o.data[0].oiCcy,src:'OKX'}},
+    async()=>{const f=await j(`https://fapi.binance.com/fapi/v1/fundingRate?symbol=${sym}&limit=1`);
+      const o=await j(`https://fapi.binance.com/fapi/v1/openInterest?symbol=${sym}`);
+      return{f:+f[f.length-1].fundingRate,oi:+o.openInterest,src:'Binance'}},
+    async()=>{const t=(await j(`https://api.bybit.com/v5/market/tickers?category=linear&symbol=${sym}`)).result.list[0];
+      return{f:+t.fundingRate,oi:+t.openInterest,src:'Bybit'}}];
+  for(const t of T){try{return await t()}catch(e){}}return null
+}
+async function load(a){
+  const sym=COINS[a];
+  const k=(await j(`https://data-api.binance.vision/api/v3/klines?symbol=${sym}&interval=1d&limit=500`)).filter(x=>x[6]<Date.now());
+  const I=ind(k),dv=await deriv(a,sym);
+  R[a]={I,dv,S:score(I,dv)};
+}
+const col=v=>v>=70?'r':v>=45?'y':'g';
+const fmt=x=>x>=100?x.toLocaleString('en-US',{maximumFractionDigits:0}):x>=1?x.toFixed(2):x.toFixed(4);
+function table(){
+  $('tbl').tBodies[0].innerHTML=Object.keys(COINS).map(a=>{const s=R[a]&&R[a].S;
+    if(!s)return`<tr data-a="${a}"><td>${a}</td><td colspan="4">sem dados</td></tr>`;
+    return`<tr data-a="${a}" class="${a===cur?'sel':''}"><td><b>${a}</b></td><td>${fmt(s.c)}</td><td class="${col(s.risk)}">${s.risk}</td><td>${s.op}</td><td style="font-size:11px">${s.s.split(' ')[0]}</td></tr>`}).join('');
+  document.querySelectorAll('#tbl tr[data-a]').forEach(t=>t.onclick=()=>{cur=t.dataset.a;show()});
+  $('chips').innerHTML=Object.keys(COINS).map(a=>`<button class="chip ${a===cur?'on':''}" data-a="${a}">${a}</button>`).join('');
+  document.querySelectorAll('.chip').forEach(t=>t.onclick=()=>{cur=t.dataset.a;show()});
+}
+function line(cv,series,o){
+  const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;
+  const x=cv.getContext('2d');x.scale(dpr,dpr);x.clearRect(0,0,W,H);
+  const all=series.flatMap(s=>s.d).filter(v=>v!=null);let mn=o.min??Math.min(...all),mx=o.max??Math.max(...all);
+  if(mn===mx){mn-=1;mx+=1}
+  const X=(i,n)=>i/(n-1)*(W-34),Y=v=>H-6-(v-mn)/(mx-mn)*(H-14);
+  x.font='10px sans-serif';x.fillStyle='#8e98b8';x.fillText(fmt(mx),W-32,10);x.fillText(fmt(mn),W-32,H-2);
+  (o.lines||[]).forEach(v=>{x.strokeStyle='#33406b';x.setLineDash([4,4]);x.beginPath();x.moveTo(0,Y(v));x.lineTo(W-34,Y(v));x.stroke();x.setLineDash([])});
+  series.forEach(s=>{x.strokeStyle=s.c;x.lineWidth=s.w||1.5;x.beginPath();let st=false;
+    s.d.forEach((v,i)=>{if(v==null)return;const px=X(i,s.d.length),py=Y(v);st?x.lineTo(px,py):x.moveTo(px,py);st=true});x.stroke()});
+  if(o.bars){const n=o.bars.length,w=(W-34)/n;o.bars.forEach((v,i)=>{x.fillStyle=o.bc[i];const y=Y(v);x.fillRect(i*w+1,y,Math.max(w-2,1),H-6-y)})}
+}
+function show(){
+  table();const e=R[cur];if(!e)return;const{I,dv,S}=e,N=120,sl=a=>a.slice(-N);
+  $('cards').innerHTML=[['Risco',S.risk,col(S.risk)],['Oportunidade',S.op,''],['RSI (14)',S.r.toFixed(1),S.r>=70||S.r<=30?'y':''],
+    ['ADX (força)',S.a.toFixed(1),''],['Volatilidade (ATR %)',S.ap.toFixed(2)+'%',''],
+    ['Funding',dv?(dv.f*100).toFixed(4)+'%':'indisp.','']].map(x=>`<div class="card"><span>${x[0]}</span><b class="${x[2]}">${x[1]}</b></div>`).join('');
+  const sc=S.risk>=70?'var(--r)':S.s.startsWith('COMPRA')?'var(--g)':'var(--y)';
+  $('sig').style.cssText=`background:${sc}22;color:${sc};border:1px solid ${sc}`;
+  $('sig').textContent=`${cur}: ${S.s}`+(dv?'':' (sem derivativos)');
+  line($('c1'),[{d:sl(I.c),c:'#e8ecf8',w:2},{d:sl(I.e20),c:'#5b8cff'},{d:sl(I.e50),c:'#f5b942'},{d:sl(I.e200),c:'#ff5d6c'}],{});
+  line($('c2'),[{d:sl(I.rsi),c:'#2ecc8f',w:2}],{min:0,max:100,lines:[30,70]});
+  const v=sl(I.v),vm=sl(I.vm),z=sl(I.vz);
+  line($('c3'),[{d:vm,c:'#f5b942'}],{min:0,max:Math.max(...v),bars:v,bc:z.map(q=>q>2?'#ff5d6c':'#5b8cff')});
+}
+async function all(){
+  $('upd').textContent='atualizando…';
+  await Promise.all(Object.keys(COINS).map(a=>load(a).catch(e=>{console.log(a,e)})));
+  $('upd').textContent='atualizado às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+(Object.keys(R).length<5?' · algumas moedas falharam':'');
+  show()
+}
+$('rf').onclick=all;addEventListener('resize',show);setInterval(all,300000);all();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
