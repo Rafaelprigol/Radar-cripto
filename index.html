@@ -35,19 +35,19 @@ canvas{width:100%;height:150px;display:block}
 </head>
 <body>
 <div class="top"><div><h1>Radar Cripto</h1><div class="sub" id="upd">carregando…</div></div><button id="rf">Atualizar</button></div>
-<table class="tbl" id="tbl"><thead><tr><th>Moeda</th><th>Preço</th><th>Risco</th><th>Oport.</th><th>Sinal</th></tr></thead><tbody></tbody></table>
+<table class="tbl" id="tbl"><thead><tr><th>Moeda</th><th>Preço ao vivo</th><th>Risco</th><th>Oport.</th><th>Sinal</th></tr></thead><tbody></tbody></table>
 <div class="chips" id="chips"></div>
 <div class="grid" id="cards"></div>
 <div class="sig" id="sig"></div>
 <div class="box"><h3>Preço · EMA 20 / 50 / 200 (últimos 120 dias)</h3><canvas id="c1"></canvas></div>
 <div class="box"><h3>RSI (14) · linhas em 30 e 70</h3><canvas id="c2"></canvas></div>
 <div class="box"><h3>Volume (colunas) · média de 20 dias (linha)</h3><canvas id="c3"></canvas></div>
-<div class="note">Dados públicos (Binance/OKX/Bybit), candles diários fechados. Heurística de apoio, não é recomendação de compra ou venda. On-chain (baleias) ainda não incluído.</div>
+<div class="note">Preço ao vivo; indicadores e score usam o último candle diário fechado (mudam 1x por dia, o resto se atualiza a cada 5 min). Heurística de apoio, não é recomendação de compra ou venda. On-chain (baleias) ainda não incluído.</div>
 <script>
 const COINS={BTC:'BTCUSDT',ETH:'ETHUSDT',SOL:'SOLUSDT',AAVE:'AAVEUSDT',NEAR:'NEARUSDT'};
 const R={};let cur='BTC';
 const $=id=>document.getElementById(id);
-const j=async u=>{const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()};
+const j=async u=>{const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw new Error(r.status);return r.json()};
 function ewm(a,al){const o=[];let p=null;for(const x of a){if(x==null||isNaN(x)){o.push(null);continue}p=p==null?x:al*x+(1-al)*p;o.push(p)}return o}
 const ema=(a,n)=>ewm(a,2/(n+1));
 function roll(a,n,f){return a.map((_,i)=>i<n-1?null:f(a.slice(i-n+1,i+1)))}
@@ -98,14 +98,15 @@ async function load(a){
   const sym=COINS[a];
   const k=(await j(`https://data-api.binance.vision/api/v3/klines?symbol=${sym}&interval=1d&limit=500`)).filter(x=>x[6]<Date.now());
   const I=ind(k),dv=await deriv(a,sym);
-  R[a]={I,dv,S:score(I,dv)};
+  const px=await j(`https://data-api.binance.vision/api/v3/ticker/price?symbol=${sym}`).then(x=>+x.price).catch(()=>null);
+  R[a]={I,dv,px,S:score(I,dv)};
 }
 const col=v=>v>=70?'r':v>=45?'y':'g';
 const fmt=x=>x>=100?x.toLocaleString('en-US',{maximumFractionDigits:0}):x>=1?x.toFixed(2):x.toFixed(4);
 function table(){
   $('tbl').tBodies[0].innerHTML=Object.keys(COINS).map(a=>{const s=R[a]&&R[a].S;
     if(!s)return`<tr data-a="${a}"><td>${a}</td><td colspan="4">sem dados</td></tr>`;
-    return`<tr data-a="${a}" class="${a===cur?'sel':''}"><td><b>${a}</b></td><td>${fmt(s.c)}</td><td class="${col(s.risk)}">${s.risk}</td><td>${s.op}</td><td style="font-size:11px">${s.s.split(' ')[0]}</td></tr>`}).join('');
+    return`<tr data-a="${a}" class="${a===cur?'sel':''}"><td><b>${a}</b></td><td>${fmt(R[a].px??s.c)}</td><td class="${col(s.risk)}">${s.risk}</td><td>${s.op}</td><td style="font-size:11px">${s.s.split(' ')[0]}</td></tr>`}).join('');
   document.querySelectorAll('#tbl tr[data-a]').forEach(t=>t.onclick=()=>{cur=t.dataset.a;show()});
   $('chips').innerHTML=Object.keys(COINS).map(a=>`<button class="chip ${a===cur?'on':''}" data-a="${a}">${a}</button>`).join('');
   document.querySelectorAll('.chip').forEach(t=>t.onclick=()=>{cur=t.dataset.a;show()});
@@ -141,7 +142,7 @@ async function all(){
   $('upd').textContent='atualizado às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+(Object.keys(R).length<5?' · algumas moedas falharam':'');
   show()
 }
-$('rf').onclick=all;addEventListener('resize',show);setInterval(all,300000);all();
+$('rf').onclick=all;document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')all()});addEventListener('resize',show);setInterval(all,300000);all();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
